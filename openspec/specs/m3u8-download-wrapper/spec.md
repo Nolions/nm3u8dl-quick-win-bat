@@ -37,19 +37,23 @@ The wrapper SHALL accept a Referer URL as the fourth parameter (or interactive i
 - **THEN** `N_m3u8DL-RE` receives `--header` with the value `Referer: https://another.example/watch`
 
 ### Requirement: Interactive prompt mode when invoked without arguments
-When invoked with no command-line arguments, the wrapper SHALL enter interactive mode, prompting the user for `<url>` (required), `<save-name>` (required), `<save-dir>` (optional, default `D:\`), and `<referer>` (optional, default `https://fc2stream.tv/`), and SHALL pause before exiting.
+When invoked with no positional arguments (with or without optional flags), the wrapper SHALL enter interactive mode, always prompting the user for `<url>` (required) and `<save-name>` (required), prompting for `<save-dir>` (default `D:\`) or `<referer>` (default `https://fc2stream.tv/`) only when requested by optional flags without a direct value, and SHALL exit directly without pausing.
 
 #### Scenario: Interactive run using default optional values
-- **WHEN** the user runs `nm3u8dl.bat` with no arguments, enters a stream URL and save name, and presses Enter for both save directory and referer prompts
-- **THEN** the wrapper invokes `N_m3u8DL-RE` using the entered URL and save name with defaults `D:\` and `Referer: https://fc2stream.tv/`, and pauses before exiting
+- **WHEN** the user runs `nm3u8dl` with no arguments and enters a stream URL and save name
+- **THEN** the wrapper does not prompt for save directory or Referer, invokes `N_m3u8DL-RE` using the entered URL and save name with defaults `D:\` and `Referer: https://fc2stream.tv/`, and exits without pausing
 
 #### Scenario: Interactive run overriding optional values
-- **WHEN** the user runs `nm3u8dl.bat` with no arguments and enters custom values for URL, save name, save directory, and referer URL
-- **THEN** the wrapper invokes `N_m3u8DL-RE` with all four user-entered values and pauses before exiting
+- **WHEN** the user runs `nm3u8dl -a` (or `-d -r`) and enters custom values for URL, save name, save directory, and referer URL
+- **THEN** the wrapper invokes `N_m3u8DL-RE` with all four user-entered values and exits without pausing
+
+#### Scenario: Interactive run pressing Enter on flagged optional prompt uses default
+- **WHEN** the user runs `nm3u8dl -d -r`, enters a stream URL and save name, and presses Enter for both the save directory and Referer prompts
+- **THEN** the wrapper invokes `N_m3u8DL-RE` using defaults `D:\` and `Referer: https://fc2stream.tv/`, and exits without pausing
 
 #### Scenario: Interactive run with missing required input
-- **WHEN** the user runs `nm3u8dl.bat` with no arguments and leaves either the URL or save name prompt empty
-- **THEN** the wrapper displays an error message, does not invoke `N_m3u8DL-RE`, pauses before exiting, and exits with a non-zero exit code
+- **WHEN** the user runs `nm3u8dl` with no arguments and leaves either the URL or save name prompt empty
+- **THEN** the wrapper displays an error message, does not invoke `N_m3u8DL-RE`, does not pause, and exits with a non-zero exit code
 
 ### Requirement: Command-line argument validation and usage help
 When invoked with a help flag (`/?`, `-h`, or `--help`) or with missing required positional arguments in CLI mode, the wrapper SHALL display usage instructions without invoking `N_m3u8DL-RE` and SHALL exit without pausing.
@@ -63,7 +67,7 @@ When invoked with a help flag (`/?`, `-h`, or `--help`) or with missing required
 - **THEN** the wrapper prints an error message and usage instructions, does not invoke `N_m3u8DL-RE`, does not pause, and exits with a non-zero exit code
 
 ### Requirement: Safe Windows argument quoting and trailing backslash handling
-The wrapper SHALL preserve argument boundaries and values when inputs contain spaces, URL query characters (`&`, `?`, `=`, `!`), or save directory paths ending with a trailing backslash (such as `D:\`).
+The wrapper SHALL preserve argument boundaries and values across both CMD and PowerShell when inputs contain spaces, URL characters (`&`, `?`, `=`, `,`, `;`, `!`, `%`), or save directory paths ending with a trailing backslash (such as `D:\`).
 
 #### Scenario: Drive root save directory with trailing backslash
 - **WHEN** the save directory is `D:\` (either by default or explicit argument)
@@ -74,8 +78,12 @@ The wrapper SHALL preserve argument boundaries and values when inputs contain sp
 - **THEN** `N_m3u8DL-RE` receives `D:\My Videos\` for `--save-dir` and `video part 1` for `--save-name` as intact single arguments
 
 #### Scenario: Stream URL containing special query characters
-- **WHEN** the user provides a quoted URL containing `?`, `&`, `=`, or `!` (e.g. `"https://example.com/a.m3u8?token=1&sig=ab!c"`)
+- **WHEN** the user provides a quoted URL containing `?`, `&`, `=`, `,`, `;`, `!`, or `%` (e.g. `"https://example.com/a_,n,.m3u8?token=1&sig=ab!c&x=%20"`) in CMD or PowerShell
 - **THEN** `N_m3u8DL-RE` receives the exact unmodified URL string
+
+#### Scenario: Batch wrapper preserves unquoted equals, commas, and semicolons
+- **WHEN** `nm3u8dl.bat` receives an argument string where outer quotes were stripped around a URL containing `=`, `,`, or `;` without `&` (e.g. `nm3u8dl.bat https://example.com/x_,n,/master.m3u8?token=abc-123;v=1 START-690`)
+- **THEN** `nm3u8dl.bat` parses arguments by whitespace and double quotes rather than batch delimiter characters so `N_m3u8DL-RE` receives the complete unmodified URL and `START-690` as `--save-name`
 
 ### Requirement: Executable resolution and exit code propagation
 The wrapper SHALL locate `N_m3u8DL-RE` in the wrapper's own directory or on the system `PATH`, report a clear error if not found, and propagate `N_m3u8DL-RE`'s exit code to the caller.
@@ -91,3 +99,45 @@ The wrapper SHALL locate `N_m3u8DL-RE` in the wrapper's own directory or on the 
 #### Scenario: Missing executable reports error
 - **WHEN** `N_m3u8DL-RE` is neither in the script directory nor in the system `PATH`
 - **THEN** the wrapper displays an error message stating that `N_m3u8DL-RE` was not found and exits with a non-zero exit code
+
+### Requirement: PowerShell native wrapper parity
+The repository SHALL provide a sibling PowerShell script (`nm3u8dl.ps1`) alongside `nm3u8dl.bat` so invoking `nm3u8dl` from PowerShell resolves to `nm3u8dl.ps1` without routing through `cmd.exe`, maintaining full behavior parity with `nm3u8dl.bat` across interactive prompts, optional flags, positional arguments, defaults, Referer formatting, help flags, executable resolution, and exit code propagation.
+
+#### Scenario: PowerShell invokes nm3u8dl with complex URL containing commas, equals, and ampersands
+- **WHEN** the user runs `nm3u8dl "https://cdn.example/engine/hls2-c/tp2nc6b6szfd_,n,.urlset/master.m3u8?t=abc_1&s=1797262330&node=DSlNCfgK/0a13e5=&q=n" "MOND-002"` in PowerShell with the repository directory on `PATH`
+- **THEN** PowerShell resolves `nm3u8dl` to `nm3u8dl.ps1` and `N_m3u8DL-RE` receives the exact unmodified URL, `--save-dir` set to `D:\`, `--save-name` set to `MOND-002`, `--header` set to `Referer: https://fc2stream.tv/`, and `--del-after-done` without triggering `cmd.exe` command splitting
+
+#### Scenario: PowerShell invokes nm3u8dl with empty save-directory placeholder and custom referer
+- **WHEN** the user runs `nm3u8dl "https://example.com/master.m3u8?token=1&b=2" "clip-03" "" "https://custom.site/"` in PowerShell
+- **THEN** `nm3u8dl.ps1` applies the default `--save-dir` value `D:\` and passes `--header` set to `Referer: https://custom.site/`
+
+#### Scenario: PowerShell invokes nm3u8dl with help flags
+- **WHEN** the user runs `nm3u8dl -h`, `nm3u8dl --help`, or `nm3u8dl /?` in PowerShell
+- **THEN** `nm3u8dl.ps1` prints usage instructions without invoking `N_m3u8DL-RE`, does not pause, and exits with code 0
+
+#### Scenario: PowerShell propagates exit code
+- **WHEN** `nm3u8dl.ps1` runs `N_m3u8DL-RE` and `N_m3u8DL-RE` exits with a non-zero exit code (for example, 42)
+- **THEN** `nm3u8dl.ps1` exits with exit code 42
+
+### Requirement: Optional flags for interactive prompting and direct overrides
+Both `nm3u8dl.ps1` and `nm3u8dl.bat` SHALL support optional flags `-d`/`--dir`/`--save-dir`, `-r`/`--referer`, and `-a`/`--all` to control whether optional `<save-dir>` and `<referer>` fields are prompted interactively or overridden directly with a supplied value, and SHALL reject unrecognized flags with a usage error and non-zero exit code.
+
+#### Scenario: Flag without value enables interactive prompt for save directory only
+- **WHEN** the user runs `nm3u8dl -d` (or `--dir` / `--save-dir`), enters a stream URL, a save name, and a custom save directory `E:\Videos`
+- **THEN** the wrapper prompts for URL, save name, and save directory without prompting for Referer, and invokes `N_m3u8DL-RE` with `--save-dir` set to `E:\Videos` and `--header` set to `Referer: https://fc2stream.tv/`
+
+#### Scenario: Flag without value enables interactive prompt for referer only
+- **WHEN** the user runs `nm3u8dl -r` (or `--referer`), enters a stream URL, a save name, and a custom Referer `https://custom.site/`
+- **THEN** the wrapper prompts for URL, save name, and Referer without prompting for save directory, and invokes `N_m3u8DL-RE` with `--save-dir` set to `D:\` and `--header` set to `Referer: https://custom.site/`
+
+#### Scenario: All flag prompts for both optional fields
+- **WHEN** the user runs `nm3u8dl -a` (or `--all` or `-d -r`) and enters URL, save name, save directory `E:\Downloads`, and Referer `https://example.com/`
+- **THEN** the wrapper prompts for all four fields and invokes `N_m3u8DL-RE` with `--save-dir` set to `E:\Downloads` and `--header` set to `Referer: https://example.com/`
+
+#### Scenario: Flag with direct value overrides optional field without prompting for it
+- **WHEN** the user runs `nm3u8dl -d "E:\Videos" -r` and enters a stream URL, a save name, and a Referer `https://custom.site/`
+- **THEN** the wrapper does not prompt for save directory, prompts for URL, save name, and Referer, and invokes `N_m3u8DL-RE` with `--save-dir` set to `E:\Videos` and `--header` set to `Referer: https://custom.site/`
+
+#### Scenario: Unrecognized flag exits with error
+- **WHEN** the user runs `nm3u8dl --unknown`
+- **THEN** the wrapper prints an error message and usage instructions, does not invoke `N_m3u8DL-RE`, does not pause, and exits with a non-zero exit code
