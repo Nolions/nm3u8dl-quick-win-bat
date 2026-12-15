@@ -68,13 +68,10 @@ set "TEST="
 
 set "PROMPT_DIR=0"
 set "PROMPT_REFERER=0"
-set "FLAG_SAVE_DIR="
-set "FLAG_REFERER="
-set "POS_COUNT=0"
 set "IDX=1"
 
 :parse_loop
-if !IDX! gtr !TOK_COUNT! goto :parse_done
+if !IDX! gtr !TOK_COUNT! goto :interactive_mode
 for %%k in (!IDX!) do set "TOK=!TOK_%%k!"
 
 if "!TOK!"=="/?" goto :show_help
@@ -100,47 +97,17 @@ if defined TOK (
     )
 )
 
-set /a POS_COUNT+=1
-set "POS_!POS_COUNT!=!TOK!"
-set /a IDX+=1
-goto :parse_loop
+echo [ERROR] 不支援從命令列直接傳入數值或位置參數。請直接執行 !SCRIPT_NAME!（可加 -d / -r / -a）由互動提示輸入。
+echo.
+set "EXIT_CODE=1"
+goto :show_usage_and_exit
 
 :flag_dir
-set /a NEXT_IDX=IDX+1
-if !NEXT_IDX! leq !TOK_COUNT! (
-    for %%k in (!NEXT_IDX!) do set "NEXT_TOK=!TOK_%%k!"
-    set "NEXT_IS_FLAG=0"
-    if defined NEXT_TOK (
-        if "!NEXT_TOK!"=="/?" set "NEXT_IS_FLAG=1"
-        if "!NEXT_TOK:~0,1!"=="-" set "NEXT_IS_FLAG=1"
-    )
-    if "!NEXT_IS_FLAG!"=="0" (
-        set "FLAG_SAVE_DIR=!NEXT_TOK!"
-        if not defined FLAG_SAVE_DIR set "PROMPT_DIR=1"
-        set /a IDX+=2
-        goto :parse_loop
-    )
-)
 set "PROMPT_DIR=1"
 set /a IDX+=1
 goto :parse_loop
 
 :flag_referer
-set /a NEXT_IDX=IDX+1
-if !NEXT_IDX! leq !TOK_COUNT! (
-    for %%k in (!NEXT_IDX!) do set "NEXT_TOK=!TOK_%%k!"
-    set "NEXT_IS_FLAG=0"
-    if defined NEXT_TOK (
-        if "!NEXT_TOK!"=="/?" set "NEXT_IS_FLAG=1"
-        if "!NEXT_TOK:~0,1!"=="-" set "NEXT_IS_FLAG=1"
-    )
-    if "!NEXT_IS_FLAG!"=="0" (
-        set "FLAG_REFERER=!NEXT_TOK!"
-        if not defined FLAG_REFERER set "PROMPT_REFERER=1"
-        set /a IDX+=2
-        goto :parse_loop
-    )
-)
 set "PROMPT_REFERER=1"
 set /a IDX+=1
 goto :parse_loop
@@ -151,54 +118,12 @@ set "PROMPT_REFERER=1"
 set /a IDX+=1
 goto :parse_loop
 
-:parse_done
+:interactive_mode
 set "URL="
 set "SAVE_NAME="
 set "SAVE_DIR="
 set "REFERER="
 
-if "!POS_COUNT!"=="0" goto :interactive_mode
-
-set "URL=!POS_1!"
-set "SAVE_NAME=!POS_2!"
-set "POS_SAVE_DIR=!POS_3!"
-set "POS_REFERER=!POS_4!"
-
-if not defined URL (
-    echo [ERROR] 缺少必填參數：串流網址 ^(^<url^>^)。
-    echo.
-    set "EXIT_CODE=1"
-    goto :show_usage_and_exit
-)
-
-if not defined SAVE_NAME (
-    echo [ERROR] 缺少必填參數：輸出檔名 ^(^<save-name^>^)。
-    echo.
-    set "EXIT_CODE=1"
-    goto :show_usage_and_exit
-)
-
-if defined FLAG_SAVE_DIR (
-    set "SAVE_DIR=!FLAG_SAVE_DIR!"
-) else if defined POS_SAVE_DIR (
-    set "SAVE_DIR=!POS_SAVE_DIR!"
-) else if "!PROMPT_DIR!"=="1" (
-    set /p "SAVE_DIR=請輸入儲存目錄（選填，按 Enter 使用預設 !DEFAULT_SAVE_DIR!）: "
-    if defined SAVE_DIR set "SAVE_DIR=!SAVE_DIR:"=!"
-)
-
-if defined FLAG_REFERER (
-    set "REFERER=!FLAG_REFERER!"
-) else if defined POS_REFERER (
-    set "REFERER=!POS_REFERER!"
-) else if "!PROMPT_REFERER!"=="1" (
-    set /p "REFERER=請輸入 Referer 網址（選填，按 Enter 使用預設 !DEFAULT_REFERER!）: "
-    if defined REFERER set "REFERER=!REFERER:"=!"
-)
-
-goto :apply_defaults
-
-:interactive_mode
 echo === N_m3u8DL-RE 下載工具（互動模式） ===
 echo.
 set /p "URL=請輸入 m3u8 串流網址（必填）: "
@@ -217,21 +142,16 @@ if not defined SAVE_NAME (
     goto :finish
 )
 
-if defined FLAG_SAVE_DIR (
-    set "SAVE_DIR=!FLAG_SAVE_DIR!"
-) else if "!PROMPT_DIR!"=="1" (
+if "!PROMPT_DIR!"=="1" (
     set /p "SAVE_DIR=請輸入儲存目錄（選填，按 Enter 使用預設 !DEFAULT_SAVE_DIR!）: "
     if defined SAVE_DIR set "SAVE_DIR=!SAVE_DIR:"=!"
 )
 
-if defined FLAG_REFERER (
-    set "REFERER=!FLAG_REFERER!"
-) else if "!PROMPT_REFERER!"=="1" (
+if "!PROMPT_REFERER!"=="1" (
     set /p "REFERER=請輸入 Referer 網址（選填，按 Enter 使用預設 !DEFAULT_REFERER!）: "
     if defined REFERER set "REFERER=!REFERER:"=!"
 )
 echo.
-goto :apply_defaults
 
 :apply_defaults
 if not defined SAVE_DIR set "SAVE_DIR=!DEFAULT_SAVE_DIR!"
@@ -269,28 +189,20 @@ goto :finish
 set "EXIT_CODE=0"
 :show_usage_and_exit
 echo 用法:
-echo   !SCRIPT_NAME! [選項]                                         （互動輸入模式，預設僅詢問網址與檔名）
-echo   !SCRIPT_NAME! "^<url^>" "^<save-name^>" ["^<save-dir^>"] ["^<referer^>"] [選項]
-echo   !SCRIPT_NAME! /? ^| -h ^| --help                               （顯示此說明）
+echo   !SCRIPT_NAME! [選項]                 （互動輸入模式，預設僅詢問網址與檔名）
+echo   !SCRIPT_NAME! /? ^| -h ^| --help       （顯示此說明）
 echo.
-echo 選項（可自由組合，後方不接值則開啟互動詢問，接值則直接套用）:
-echo   -d, --dir, --save-dir [^<路徑^>]  詢問或指定儲存目錄（預設: !DEFAULT_SAVE_DIR!）
-echo   -r, --referer [^<網址^>]          詢問或指定 Referer 網址（預設: !DEFAULT_REFERER!）
-echo   -a, --all                       同時詢問儲存目錄與 Referer（等同 -d -r）
-echo.
-echo 位置參數:
-echo   ^<url^>         （必填）m3u8 串流網址（CMD 單行模式若含 ^& 字元請加上雙引號）
-echo   ^<save-name^>   （必填）輸出檔名（對應 --save-name）
-echo   ^<save-dir^>    （選填）儲存目錄（對應 --save-dir，預設: !DEFAULT_SAVE_DIR!）
-echo   ^<referer^>     （選填）Referer 網址（自動組裝 --header "Referer: ^<referer^>"，預設: !DEFAULT_REFERER!）
+echo 選項（純開關，決定要額外詢問哪些選填欄位，可自由組合）:
+echo   -d, --dir, --save-dir   額外詢問儲存目錄（預設: !DEFAULT_SAVE_DIR!）
+echo   -r, --referer           額外詢問 Referer 網址（預設: !DEFAULT_REFERER!）
+echo   -a, --all               同時詢問儲存目錄與 Referer（等同 -d -r）
 echo.
 echo 範例:
 echo   !SCRIPT_NAME!
 echo   !SCRIPT_NAME! -d
-echo   !SCRIPT_NAME! -d "E:\Videos" -r
+echo   !SCRIPT_NAME! -r
+echo   !SCRIPT_NAME! -d -r
 echo   !SCRIPT_NAME! -a
-echo   !SCRIPT_NAME! "https://fc2stream.tv/stream/master.m3u8" "tldc-069"
-echo   !SCRIPT_NAME! "https://example.com/master.m3u8" "clip-03" -r "https://custom.site/"
 exit /b !EXIT_CODE!
 
 :finish
