@@ -10,8 +10,17 @@ N_m3u8DL-RE "<url>" --save-dir "<save-dir>" --save-name "<save-name>" --header "
 
 ## 前置需求
 
-- Windows 環境（PowerShell、Windows Terminal 或 `cmd.exe`）
-- `N_m3u8DL-RE.exe` 位於 `nm3u8dl.bat` 同目錄，或已加入系統 `PATH`
+使用本工具前，請先準備好以下環境與執行檔：
+
+1. **Windows 環境**：PowerShell、Windows Terminal 或 `cmd.exe`。
+2. **`N_m3u8DL-RE`（必要）**：核心下載工具
+   - 前往 [N_m3u8DL-RE GitHub Releases](https://github.com/nilaoda/N_m3u8DL-RE/releases) 下載 Windows 版本並解壓縮取得 `N_m3u8DL-RE.exe`。
+   - 將 `N_m3u8DL-RE.exe` 放在 `nm3u8dl.bat` 同目錄，或將其所在資料夾加入系統 `PATH`。
+3. **`ffmpeg`（必要）**：供 `N_m3u8DL-RE` 合併分段與影音混流使用
+   - 可透過 `winget install Gyan.FFmpeg` 安裝，或前往 [FFmpeg 官網](https://ffmpeg.org/download.html) 下載 Windows 版本取得 `ffmpeg.exe`。
+   - 同樣放在 `nm3u8dl.bat` 同目錄，或加入系統 `PATH`。
+
+> **確認環境是否就緒**：準備完成後執行 `nm3u8dl -v`（或 `nm3u8dl.bat -v`），兩行皆顯示版本號（而非 `未找到`）即表示設定成功。
 
 ## 使用方式
 
@@ -36,6 +45,7 @@ nm3u8dl
 | `-d`, `--dir`, `--save-dir` | 額外詢問儲存目錄 | `D:\` |
 | `-r`, `--referer` | 額外詢問 Referer 網址 | `https://fc2stream.tv/` |
 | `-a`, `--all` | 同時詢問儲存目錄與 Referer（等同 `-d -r`） | — |
+| `-v`, `--version` | 顯示 `N_m3u8DL-RE` 與 `ffmpeg` 版本並退出 | — |
 | `/?`, `-h`, `--help` | 顯示使用說明 | — |
 
 > 腳本固定會帶上 `--del-after-done`，自動補上 `Referer: ` 前綴，並正確處理路徑尾端反斜線（如 `D:\` 或 `D:\My Videos\`）的 Windows 命令列引數跳脫。
@@ -57,8 +67,19 @@ nm3u8dl -d -r
 # 或
 nm3u8dl -a
 
+# 檢視 N_m3u8DL-RE 與 ffmpeg 版本（確認環境依賴）
+nm3u8dl -v
+# 或
+nm3u8dl --version
+
 # 檢視使用說明
 nm3u8dl --help
+```
+
+`-v` / `--version` 輸出範例（若其中一項工具未安裝則顯示 `未找到`，不中斷執行）：
+```text
+N_m3u8DL-RE: 0.3.0+ea9de55eacbd5e9dabf8dd92f5991ab1a37d80f2
+ffmpeg: ffmpeg version 8.1.2-essentials_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers
 ```
 
 ## 在任意位置直接執行（加入 PATH）
@@ -97,7 +118,7 @@ if (($p -split ';') -notcontains $dir) {
 
 ## 驗證測試
 
-專案附有不需連網的自動化驗證腳本（使用臨時編譯的 .NET mock `N_m3u8DL-RE.exe` 驗證實際 Windows 引數解析結果）：
+專案附有不需連網的自動化驗證腳本（使用臨時編譯的 .NET mock `N_m3u8DL-RE.exe` 與 `ffmpeg.exe` 驗證實際 Windows 引數解析與版本查詢結果）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_nm3u8dl.ps1

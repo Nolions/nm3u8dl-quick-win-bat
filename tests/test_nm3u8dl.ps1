@@ -45,10 +45,11 @@ function Run-Test {
     }
 }
 
-# Build a temporary .NET console mock executable named N_m3u8DL-RE.exe
+# Build temporary .NET console mock executables: N_m3u8DL-RE.exe and ffmpeg.exe
 $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("nm3u8dl_test_" + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 $mockExe = Join-Path $tempDir 'N_m3u8DL-RE.exe'
+$mockFfmpegExe = Join-Path $tempDir 'ffmpeg.exe'
 
 $mockSource = @'
 using System;
@@ -59,6 +60,20 @@ public class Program
     public static int Main(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(false);
+        if (args.Length == 1 && args[0] == "--version")
+        {
+            string ver = Environment.GetEnvironmentVariable("MOCK_NM3U8DL_VERSION");
+            if (ver == "__EMPTY__")
+            {
+                return 0;
+            }
+            if (string.IsNullOrEmpty(ver))
+            {
+                ver = "0.3.0-beta+mock";
+            }
+            Console.WriteLine(ver);
+            return 0;
+        }
         Console.WriteLine("MOCK_INVOKED=1");
         Console.WriteLine("ARG_COUNT=" + args.Length);
         for (int i = 0; i < args.Length; i++)
@@ -76,7 +91,39 @@ public class Program
 }
 '@
 
+$mockFfmpegSource = @'
+using System;
+using System.Text;
+
+public class MockFfmpegProgram
+{
+    public static int Main(string[] args)
+    {
+        Console.OutputEncoding = new UTF8Encoding(false);
+        if (args.Length == 1 && args[0] == "-version")
+        {
+            string ver = Environment.GetEnvironmentVariable("MOCK_FFMPEG_VERSION");
+            if (ver == "__EMPTY__")
+            {
+                return 0;
+            }
+            if (!string.IsNullOrEmpty(ver))
+            {
+                Console.WriteLine(ver);
+                return 0;
+            }
+            Console.WriteLine("ffmpeg version 7.1-mock Copyright (c) 2000-2026 the FFmpeg developers");
+            Console.WriteLine("built with gcc 14.2.0 (Rev1, Built by MSYS2 project)");
+            Console.WriteLine("configuration: --enable-gpl --enable-version3");
+            return 0;
+        }
+        return 0;
+    }
+}
+'@
+
 Add-Type -TypeDefinition $mockSource -OutputAssembly $mockExe -OutputType ConsoleApplication
+Add-Type -TypeDefinition $mockFfmpegSource -OutputAssembly $mockFfmpegExe -OutputType ConsoleApplication
 
 function Invoke-Bat {
     param(
@@ -84,7 +131,8 @@ function Invoke-Bat {
         [string]$PathOverride = '',
         [string]$MockExitCode = '0',
         [string]$StdinText = $null,
-        [string]$ScriptPath = $batPath
+        [string]$ScriptPath = $batPath,
+        [hashtable]$EnvVars = @{}
     )
 
     $stdinFile = $null
@@ -116,6 +164,9 @@ function Invoke-Bat {
             $psi.EnvironmentVariables['PATH'] = $PathOverride
         }
         $psi.EnvironmentVariables['MOCK_EXIT_CODE'] = $MockExitCode
+        foreach ($key in $EnvVars.Keys) {
+            $psi.EnvironmentVariables[$key] = [string]$EnvVars[$key]
+        }
 
         $proc = New-Object System.Diagnostics.Process
         $proc.StartInfo = $psi
@@ -285,8 +336,96 @@ try {
             Assert-True ($res.Stdout -match '-d, --dir, --save-dir') 'usage should mention -d flag'
             Assert-True ($res.Stdout -match '-r, --referer') 'usage should mention -r flag'
             Assert-True ($res.Stdout -match '-a, --all') 'usage should mention -a flag'
+            Assert-True ($res.Stdout -match '-v, --version') 'usage should mention -v/--version flag'
             Assert-True (-not ($res.Stdout -match '<url>|<save-name>|位置參數|Videos|custom\.site')) 'usage must not contain removed positional or flag-value examples'
         }
+    }
+
+    foreach ($flag in @('-v', '--version', '-V', '--VERSION')) {
+        Run-Test "Version: flag ($flag) prints N_m3u8DL-RE and first line of ffmpeg version only and exits 0" {
+            $res = Invoke-Bat -RawArgs $flag
+            Assert-Equal $res.ExitCode 0 'exit code'
+            Assert-True (-not $res.Invoked) 'download mock must not be invoked'
+            Assert-True (-not ($res.Stdout -match '繼續|continue')) 'must not pause'
+            $lines = @($res.Stdout -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 })
+            Assert-Equal $lines.Count 2 'should output exactly two non-empty lines'
+            Assert-Equal $lines[0] 'N_m3u8DL-RE: 0.3.0-beta+mock' 'N_m3u8DL-RE version line'
+            Assert-Equal $lines[1] 'ffmpeg: ffmpeg version 7.1-mock Copyright (c) 2000-2026 the FFmpeg developers' 'ffmpeg first version line'
+            Assert-True (-not ($res.Stdout -match 'built with|configuration:')) 'must omit subsequent ffmpeg version lines'
+        }
+    }
+
+    Run-Test 'Version: resolves N_m3u8DL-RE.exe and ffmpeg.exe from script directory containing spaces' {
+        $system32 = Join-Path $env:SystemRoot 'System32'
+        $spaceDir = Join-Path $tempDir 'dir with spaces'
+        New-Item -ItemType Directory -Path $spaceDir -Force | Out-Null
+        $localBat = Join-Path $spaceDir 'nm3u8dl.bat'
+        Copy-Item -Path $batPath -Destination $localBat -Force
+        Copy-Item -Path $mockExe -Destination (Join-Path $spaceDir 'N_m3u8DL-RE.exe') -Force
+        Copy-Item -Path $mockFfmpegExe -Destination (Join-Path $spaceDir 'ffmpeg.exe') -Force
+
+        $res = Invoke-Bat -RawArgs '--version' -PathOverride $system32 -ScriptPath $localBat
+        Assert-Equal $res.ExitCode 0 'exit code'
+        Assert-True (-not $res.Invoked) 'download mock must not be invoked'
+        $lines = @($res.Stdout -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 })
+        Assert-Equal $lines.Count 2 'should output two version lines'
+        Assert-Equal $lines[0] 'N_m3u8DL-RE: 0.3.0-beta+mock' 'local N_m3u8DL-RE version'
+        Assert-Equal $lines[1] 'ffmpeg: ffmpeg version 7.1-mock Copyright (c) 2000-2026 the FFmpeg developers' 'local ffmpeg version'
+    }
+
+    Run-Test 'Version: reports missing N_m3u8DL-RE gracefully while still showing ffmpeg' {
+        $system32 = Join-Path $env:SystemRoot 'System32'
+        $ffmpegOnlyDir = Join-Path $tempDir 'ffmpeg_only'
+        New-Item -ItemType Directory -Path $ffmpegOnlyDir -Force | Out-Null
+        Copy-Item -Path $mockFfmpegExe -Destination (Join-Path $ffmpegOnlyDir 'ffmpeg.exe') -Force
+
+        $res = Invoke-Bat -RawArgs '-v' -PathOverride "$ffmpegOnlyDir;$system32"
+        Assert-Equal $res.ExitCode 0 'exit code'
+        Assert-True (-not $res.Invoked) 'download mock must not be invoked'
+        $lines = @($res.Stdout -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 })
+        Assert-Equal $lines.Count 2 'should output two lines'
+        Assert-Equal $lines[0] 'N_m3u8DL-RE: 未找到' 'missing N_m3u8DL-RE status'
+        Assert-Equal $lines[1] 'ffmpeg: ffmpeg version 7.1-mock Copyright (c) 2000-2026 the FFmpeg developers' 'available ffmpeg version'
+    }
+
+    Run-Test 'Version: reports missing ffmpeg gracefully while still showing N_m3u8DL-RE' {
+        $system32 = Join-Path $env:SystemRoot 'System32'
+        $nmOnlyDir = Join-Path $tempDir 'nm_only'
+        New-Item -ItemType Directory -Path $nmOnlyDir -Force | Out-Null
+        Copy-Item -Path $mockExe -Destination (Join-Path $nmOnlyDir 'N_m3u8DL-RE.exe') -Force
+
+        $res = Invoke-Bat -RawArgs '-v' -PathOverride "$nmOnlyDir;$system32"
+        Assert-Equal $res.ExitCode 0 'exit code'
+        Assert-True (-not $res.Invoked) 'download mock must not be invoked'
+        $lines = @($res.Stdout -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 })
+        Assert-Equal $lines.Count 2 'should output two lines'
+        Assert-Equal $lines[0] 'N_m3u8DL-RE: 0.3.0-beta+mock' 'available N_m3u8DL-RE version'
+        Assert-Equal $lines[1] 'ffmpeg: 未找到' 'missing ffmpeg status'
+    }
+
+    Run-Test 'Version: reports both missing when neither N_m3u8DL-RE nor ffmpeg is available' {
+        $system32 = Join-Path $env:SystemRoot 'System32'
+        $res = Invoke-Bat -RawArgs '--version' -PathOverride $system32
+        Assert-Equal $res.ExitCode 0 'exit code'
+        Assert-True (-not $res.Invoked) 'download mock must not be invoked'
+        $lines = @($res.Stdout -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 })
+        Assert-Equal $lines.Count 2 'should output two lines'
+        Assert-Equal $lines[0] 'N_m3u8DL-RE: 未找到' 'missing N_m3u8DL-RE status'
+        Assert-Equal $lines[1] 'ffmpeg: 未找到' 'missing ffmpeg status'
+    }
+
+    Run-Test 'Version: reports 無法取得版本 when a located tool produces empty stdout' {
+        $res1 = Invoke-Bat -RawArgs '--version' -EnvVars @{ MOCK_NM3U8DL_VERSION = '__EMPTY__' }
+        Assert-Equal $res1.ExitCode 0 'exit code (empty N_m3u8DL-RE)'
+        $lines1 = @($res1.Stdout -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 })
+        Assert-Equal $lines1[0] 'N_m3u8DL-RE: 無法取得版本' 'empty N_m3u8DL-RE version fallback'
+        Assert-Equal $lines1[1] 'ffmpeg: ffmpeg version 7.1-mock Copyright (c) 2000-2026 the FFmpeg developers' 'other tool still shown'
+
+        $res2 = Invoke-Bat -RawArgs '--version' -EnvVars @{ MOCK_FFMPEG_VERSION = '__EMPTY__' }
+        Assert-Equal $res2.ExitCode 0 'exit code (empty ffmpeg)'
+        $lines2 = @($res2.Stdout -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 })
+        Assert-Equal $lines2[0] 'N_m3u8DL-RE: 0.3.0-beta+mock' 'other tool still shown'
+        Assert-Equal $lines2[1] 'ffmpeg: 無法取得版本' 'empty ffmpeg version fallback'
     }
 
     Run-Test 'Validation: single positional URL is rejected with interactive guidance' {

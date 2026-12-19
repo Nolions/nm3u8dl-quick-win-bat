@@ -41,7 +41,7 @@ When invoked with a help flag (`/?`, `-h`, or `--help`), `nm3u8dl.bat` SHALL dis
 
 #### Scenario: Help flag displays usage and exits cleanly
 - **WHEN** the user runs `nm3u8dl.bat --help` (or `/?` or `-h`)
-- **THEN** the wrapper prints only interactive usage, supported boolean flags (`-d`/`--dir`/`--save-dir`, `-r`/`--referer`, `-a`/`--all`), defaults, and flag-only examples without any positional syntax or flag-value examples (such as `<url>`, `<save-name>`, `-d "E:\Videos"`, or `-r "https://..."`), does not invoke `N_m3u8DL-RE`, does not pause, and exits with code 0
+- **THEN** the wrapper prints only interactive usage, supported flags (`-d`/`--dir`/`--save-dir`, `-r`/`--referer`, `-a`/`--all`, `-v`/`--version`), defaults, and flag-only examples without any positional syntax or flag-value examples (such as `<url>`, `<save-name>`, `-d "E:\Videos"`, or `-r "https://..."`), does not invoke `N_m3u8DL-RE`, does not pause, and exits with code 0
 
 #### Scenario: Positional or flag-value argument is rejected
 - **WHEN** the user runs `nm3u8dl.bat "https://fc2stream.tv/stream/master.m3u8"`, `nm3u8dl.bat -d "E:\Videos"`, or `nm3u8dl.bat -r "https://custom.site/"`
@@ -99,3 +99,22 @@ The wrapper SHALL locate `N_m3u8DL-RE` in the wrapper's own directory or on the 
 #### Scenario: Missing executable reports error
 - **WHEN** `N_m3u8DL-RE` is neither in the script directory nor in the system `PATH`
 - **THEN** the wrapper displays an error message stating that `N_m3u8DL-RE` was not found and exits with a non-zero exit code
+
+### Requirement: Version reporting flag
+When invoked with `-v` or `--version` (case-insensitive), `nm3u8dl.bat` SHALL display the versions of `N_m3u8DL-RE` and `ffmpeg` without entering interactive mode, starting a download, or pausing, and SHALL exit with code 0.
+
+#### Scenario: Version flag displays dependency tool versions when available
+- **WHEN** the user runs `nm3u8dl.bat -v` (or `--version`) and both `N_m3u8DL-RE` and `ffmpeg` are available
+- **THEN** the wrapper prints the first non-empty line returned by `N_m3u8DL-RE --version` and only the first non-empty line returned by `ffmpeg -version` (omitting subsequent build-configuration lines), does not prompt for input or start a download, does not pause, and exits with code 0
+
+#### Scenario: Version flag resolves executables from script directory including paths with spaces
+- **WHEN** the user runs `nm3u8dl.bat --version` from a script directory whose path contains spaces and `N_m3u8DL-RE.exe` and `ffmpeg.exe` exist in that directory while absent from `PATH`
+- **THEN** the wrapper resolves both executables from the script directory, prints both versions cleanly, and exits with code 0
+
+#### Scenario: Version flag reports missing dependencies without failing
+- **WHEN** the user runs `nm3u8dl.bat -v` and `N_m3u8DL-RE`, `ffmpeg`, or both are neither in the script directory nor on `PATH`
+- **THEN** the wrapper displays `未找到` for each missing executable while still printing the version of any available executable, does not pause, and exits with code 0
+
+#### Scenario: Version flag handles unreadable or empty tool version output
+- **WHEN** the user runs `nm3u8dl.bat --version` and a located `N_m3u8DL-RE` or `ffmpeg` executable produces no stdout version line
+- **THEN** the wrapper displays `無法取得版本` for that tool while still printing the other tool entry, does not pause, and exits with code 0

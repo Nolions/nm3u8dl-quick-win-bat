@@ -78,6 +78,9 @@ if "!TOK!"=="/?" goto :show_help
 if /i "!TOK!"=="-h" goto :show_help
 if /i "!TOK!"=="--help" goto :show_help
 
+if /i "!TOK!"=="-v" goto :show_version
+if /i "!TOK!"=="--version" goto :show_version
+
 if /i "!TOK!"=="-d" goto :flag_dir
 if /i "!TOK!"=="--dir" goto :flag_dir
 if /i "!TOK!"=="--save-dir" goto :flag_dir
@@ -157,12 +160,7 @@ echo.
 if not defined SAVE_DIR set "SAVE_DIR=!DEFAULT_SAVE_DIR!"
 if not defined REFERER set "REFERER=!DEFAULT_REFERER!"
 
-set "NM3U8DL_EXE="
-if exist "!SCRIPT_DIR!N_m3u8DL-RE.exe" set "NM3U8DL_EXE=!SCRIPT_DIR!N_m3u8DL-RE.exe"
-if not defined NM3U8DL_EXE (
-    where N_m3u8DL-RE >nul 2>&1
-    if not errorlevel 1 set "NM3U8DL_EXE=N_m3u8DL-RE"
-)
+call :resolve_exe N_m3u8DL-RE NM3U8DL_EXE
 
 if not defined NM3U8DL_EXE (
     echo [ERROR] 找不到 N_m3u8DL-RE 執行檔。請將 N_m3u8DL-RE.exe 放在此腳本同目錄，或加入系統 PATH。
@@ -190,12 +188,14 @@ set "EXIT_CODE=0"
 :show_usage_and_exit
 echo 用法:
 echo   !SCRIPT_NAME! [選項]                 （互動輸入模式，預設僅詢問網址與檔名）
+echo   !SCRIPT_NAME! -v ^| --version         （顯示 N_m3u8DL-RE 與 ffmpeg 版本）
 echo   !SCRIPT_NAME! /? ^| -h ^| --help       （顯示此說明）
 echo.
 echo 選項（純開關，決定要額外詢問哪些選填欄位，可自由組合）:
 echo   -d, --dir, --save-dir   額外詢問儲存目錄（預設: !DEFAULT_SAVE_DIR!）
 echo   -r, --referer           額外詢問 Referer 網址（預設: !DEFAULT_REFERER!）
 echo   -a, --all               同時詢問儲存目錄與 Referer（等同 -d -r）
+echo   -v, --version           顯示 N_m3u8DL-RE 與 ffmpeg 版本並退出
 echo.
 echo 範例:
 echo   !SCRIPT_NAME!
@@ -203,7 +203,54 @@ echo   !SCRIPT_NAME! -d
 echo   !SCRIPT_NAME! -r
 echo   !SCRIPT_NAME! -d -r
 echo   !SCRIPT_NAME! -a
+echo   !SCRIPT_NAME! -v
 exit /b !EXIT_CODE!
+
+:show_version
+call :resolve_exe N_m3u8DL-RE NM3U8DL_EXE
+if not defined NM3U8DL_EXE (
+    set "NM3U8DL_VER=未找到"
+) else (
+    call :read_first_line "!NM3U8DL_EXE!" "--version" NM3U8DL_VER
+    if not defined NM3U8DL_VER set "NM3U8DL_VER=無法取得版本"
+)
+
+call :resolve_exe ffmpeg FFMPEG_EXE
+if not defined FFMPEG_EXE (
+    set "FFMPEG_VER=未找到"
+) else (
+    call :read_first_line "!FFMPEG_EXE!" "-version" FFMPEG_VER
+    if not defined FFMPEG_VER set "FFMPEG_VER=無法取得版本"
+)
+
+echo N_m3u8DL-RE: !NM3U8DL_VER!
+echo ffmpeg: !FFMPEG_VER!
+set "EXIT_CODE=0"
+goto :finish
+
+:resolve_exe
+set "%~2="
+if exist "!SCRIPT_DIR!%~1.exe" set "%~2=!SCRIPT_DIR!%~1.exe"
+if not defined %~2 (
+    where %~1 >nul 2>&1
+    if not errorlevel 1 set "%~2=%~1"
+)
+exit /b 0
+
+:read_first_line
+set "%~3="
+for /f "delims=" %%L in ('call "%~1" %~2 2^>nul') do (
+    if not defined %~3 (
+        set "_LINE=%%L"
+        if defined _LINE (
+            set "_TRIM=!_LINE: =!"
+            if defined _TRIM set "%~3=!_LINE!"
+        )
+    )
+)
+set "_LINE="
+set "_TRIM="
+exit /b 0
 
 :finish
 exit /b !EXIT_CODE!
