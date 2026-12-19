@@ -1,5 +1,12 @@
 schema: spec-driven
 
+context: |
+  請使用繁體中文撰寫所有 OpenSpec 規劃檔案（proposal、specs、design、tasks）。
+
+rules:
+  specs:
+    - 規格敘述與情境內容使用繁體中文，並保留 OpenSpec 驗證所需的英文結構關鍵字（`### Requirement:`、`#### Scenario:`、`SHALL`/`MUST`、`WHEN`/`THEN`）以及既有 MODIFIED 需求的原始標題。
+
 # Project context (optional)
 # Add only constraints that should guide OpenSpec artifacts and workflows.
 # Include constraints an agent cannot infer by reading the code.

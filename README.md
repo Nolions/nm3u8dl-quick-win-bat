@@ -1,6 +1,6 @@
 # nm3u8dl-quick-win-bat
 
-Windows `.bat` 包裝工具（`nm3u8dl.bat`），用於快速呼叫 `N_m3u8DL-RE` 下載 m3u8 串流。所有欄位值皆透過互動提示輸入（從根本避免 PowerShell / CMD 命令列截斷含 `&`、`,`、`=` 的網址），並以純開關旗標決定是否額外詢問儲存目錄與 Referer。
+Windows `.bat` 包裝工具（`nm3u8dl.bat`），用於快速呼叫 `N_m3u8DL-RE` 下載 m3u8 串流，並內建以 `ffmpeg` 為主的本機影片互動轉檔模式（`-t` / `--transfer`）。所有欄位值皆透過互動提示輸入（從根本避免 PowerShell / CMD 命令列截斷含 `&`、`,`、`=` 的網址），並以純開關旗標決定額外提示或切換模式。
 
 實際執行的等價指令格式如下：
 
@@ -16,9 +16,10 @@ N_m3u8DL-RE "<url>" --save-dir "<save-dir>" --save-name "<save-name>" --header "
 2. **`N_m3u8DL-RE`（必要）**：核心下載工具
    - 前往 [N_m3u8DL-RE GitHub Releases](https://github.com/nilaoda/N_m3u8DL-RE/releases) 下載 Windows 版本並解壓縮取得 `N_m3u8DL-RE.exe`。
    - 將 `N_m3u8DL-RE.exe` 放在 `nm3u8dl.bat` 同目錄，或將其所在資料夾加入系統 `PATH`。
-3. **`ffmpeg`（必要）**：供 `N_m3u8DL-RE` 合併分段與影音混流使用
-   - 可透過 `winget install Gyan.FFmpeg` 安裝，或前往 [FFmpeg 官網](https://ffmpeg.org/download.html) 下載 Windows 版本取得 `ffmpeg.exe`。
+3. **`ffmpeg`（必要）**：供 `N_m3u8DL-RE` 合併分段、影音混流與 `-t` 本機轉檔模式使用
+   - 可透過 `winget install Gyan.FFmpeg` 安裝，或前往 [FFmpeg 官網](https://ffmpeg.org/download.html) 下載 Windows 版本取得 `ffmpeg.exe`（標準安裝包會一併附帶 `ffprobe.exe`）。
    - 同樣放在 `nm3u8dl.bat` 同目錄，或加入系統 `PATH`。
+   - `ffprobe.exe`（選用，建議一併保留）：供 `-t` 轉檔模式精準讀取影片高度；若環境未安裝 `ffprobe.exe`，仍會自動退回使用 `ffmpeg` 內建濾鏡避免放大低解析度影片。
 
 > **確認環境是否就緒**：準備完成後執行 `nm3u8dl -v`（或 `nm3u8dl.bat -v`），兩行皆顯示版本號（而非 `未找到`）即表示設定成功。
 
@@ -45,6 +46,7 @@ nm3u8dl
 | `-d`, `--dir`, `--save-dir` | 額外詢問儲存目錄 | `D:\` |
 | `-r`, `--referer` | 額外詢問 Referer 網址 | `https://fc2stream.tv/` |
 | `-a`, `--all` | 同時詢問儲存目錄與 Referer（等同 `-d -r`） | — |
+| `-t`, `--transfer` | 進入本機影片轉檔模式（不可與 `-d` / `-r` / `-a` 同時使用） | — |
 | `-v`, `--version` | 顯示 `N_m3u8DL-RE` 與 `ffmpeg` 版本並退出 | — |
 | `/?`, `-h`, `--help` | 顯示使用說明 | — |
 
@@ -67,6 +69,11 @@ nm3u8dl -d -r
 # 或
 nm3u8dl -a
 
+# 進入本機影片轉檔模式（互動輸入檔案路徑，支援拖曳）
+nm3u8dl -t
+# 或
+nm3u8dl --transfer
+
 # 檢視 N_m3u8DL-RE 與 ffmpeg 版本（確認環境依賴）
 nm3u8dl -v
 # 或
@@ -75,6 +82,24 @@ nm3u8dl --version
 # 檢視使用說明
 nm3u8dl --help
 ```
+
+### 本機影片轉檔模式（`-t` / `--transfer`）
+
+執行 `nm3u8dl -t`（或 `--transfer`）可對本機影片進行 H.264 MP4 轉檔（固定使用 `-preset veryfast -crf 28 -c:a copy`），支援直接拖曳檔案進終端機（自動去除外層雙引號）：
+
+```text
+=== ffmpeg 影片轉檔模式（互動模式） ===
+
+請輸入要轉檔的影片檔案路徑（必填）: "D:\My Videos\sample clip.ts"
+```
+
+- **自動高度判斷**：
+  - 透過 `ffprobe` 偵測影片高度：**`> 720p`** 自動加上 `-vf "scale=-2:720"`（維持比例並確保偶數寬度）；**`<= 720p`** 完全不帶 `-vf`，保留原始解析度。
+  - 若找不到 `ffprobe`，自動退回 `-vf "scale=-2:'min(720,ih)'"`，僅縮小超過 720p 的影片、不放大低解析度影片。
+- **防覆蓋輸出命名**（輸出於與來源檔相同的目錄）：
+  - 非 `.mp4` 來源檔（如 `.ts`、`.mkv`）→ `<原檔名>.mp4`
+  - `.mp4` 來源檔且高度 `> 720p` → `<原檔名>_720p.mp4`
+  - `.mp4` 來源檔且高度 `<= 720p`（或退回模式）→ `<原檔名>_converted.mp4`
 
 `-v` / `--version` 輸出範例（若其中一項工具未安裝則顯示 `未找到`，不中斷執行）：
 ```text
@@ -118,7 +143,7 @@ if (($p -split ';') -notcontains $dir) {
 
 ## 驗證測試
 
-專案附有不需連網的自動化驗證腳本（使用臨時編譯的 .NET mock `N_m3u8DL-RE.exe` 與 `ffmpeg.exe` 驗證實際 Windows 引數解析與版本查詢結果）：
+專案附有不需連網的自動化驗證腳本（使用臨時編譯的 .NET mock `N_m3u8DL-RE.exe`、`ffmpeg.exe` 與 `ffprobe.exe` 驗證實際 Windows 引數解析、版本查詢與轉檔流程）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\test_nm3u8dl.ps1

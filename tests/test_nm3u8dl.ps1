@@ -45,11 +45,12 @@ function Run-Test {
     }
 }
 
-# Build temporary .NET console mock executables: N_m3u8DL-RE.exe and ffmpeg.exe
+# Build temporary .NET console mock executables: N_m3u8DL-RE.exe, ffmpeg.exe, and ffprobe.exe
 $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("nm3u8dl_test_" + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 $mockExe = Join-Path $tempDir 'N_m3u8DL-RE.exe'
 $mockFfmpegExe = Join-Path $tempDir 'ffmpeg.exe'
+$mockFfprobeExe = Join-Path $tempDir 'ffprobe.exe'
 
 $mockSource = @'
 using System;
@@ -117,6 +118,42 @@ public class MockFfmpegProgram
             Console.WriteLine("configuration: --enable-gpl --enable-version3");
             return 0;
         }
+        Console.WriteLine("FFMPEG_INVOKED=1");
+        Console.WriteLine("FFMPEG_ARG_COUNT=" + args.Length);
+        for (int i = 0; i < args.Length; i++)
+        {
+            Console.WriteLine("FFMPEG_ARG[" + i + "]=" + args[i]);
+        }
+        string codeStr = Environment.GetEnvironmentVariable("MOCK_FFMPEG_EXIT_CODE");
+        int code;
+        if (int.TryParse(codeStr, out code))
+        {
+            return code;
+        }
+        return 0;
+    }
+}
+'@
+
+$mockFfprobeSource = @'
+using System;
+using System.Text;
+
+public class MockFfprobeProgram
+{
+    public static int Main(string[] args)
+    {
+        Console.OutputEncoding = new UTF8Encoding(false);
+        string h = Environment.GetEnvironmentVariable("MOCK_FFPROBE_HEIGHT");
+        if (h == "__EMPTY__")
+        {
+            return 0;
+        }
+        if (string.IsNullOrEmpty(h))
+        {
+            h = "1080";
+        }
+        Console.WriteLine(h);
         return 0;
     }
 }
@@ -124,6 +161,7 @@ public class MockFfmpegProgram
 
 Add-Type -TypeDefinition $mockSource -OutputAssembly $mockExe -OutputType ConsoleApplication
 Add-Type -TypeDefinition $mockFfmpegSource -OutputAssembly $mockFfmpegExe -OutputType ConsoleApplication
+Add-Type -TypeDefinition $mockFfprobeSource -OutputAssembly $mockFfprobeExe -OutputType ConsoleApplication
 
 function Invoke-Bat {
     param(
@@ -181,20 +219,28 @@ function Invoke-Bat {
 
         $parsedArgs = New-Object System.Collections.Generic.List[string]
         $invoked = $false
+        $ffmpegArgs = New-Object System.Collections.Generic.List[string]
+        $ffmpegInvoked = $false
         foreach ($line in ($stdout -split "`r?`n")) {
             if ($line -eq 'MOCK_INVOKED=1') {
                 $invoked = $true
             } elseif ($line -match '^ARG\[\d+\]=(.*)$') {
                 $parsedArgs.Add($Matches[1])
+            } elseif ($line -eq 'FFMPEG_INVOKED=1') {
+                $ffmpegInvoked = $true
+            } elseif ($line -match '^FFMPEG_ARG\[\d+\]=(.*)$') {
+                $ffmpegArgs.Add($Matches[1])
             }
         }
 
         return [pscustomobject]@{
-            ExitCode = $proc.ExitCode
-            Stdout   = $stdout
-            Stderr   = $stderr
-            Invoked  = $invoked
-            Args     = $parsedArgs.ToArray()
+            ExitCode      = $proc.ExitCode
+            Stdout        = $stdout
+            Stderr        = $stderr
+            Invoked       = $invoked
+            Args          = $parsedArgs.ToArray()
+            FfmpegInvoked = $ffmpegInvoked
+            FfmpegArgs    = $ffmpegArgs.ToArray()
         }
     } finally {
         if ($stdinFile -and (Test-Path $stdinFile)) {
@@ -310,9 +356,11 @@ function Invoke-FromPowerShell {
 }
 
 try {
-    Run-Test 'Layout: single entry nm3u8dl.bat exists and nm3u8dl.ps1 is removed' {
+    Run-Test 'Layout: single entry nm3u8dl.bat exists and legacy scripts are removed' {
         Assert-True (Test-Path $batPath) 'nm3u8dl.bat must exist'
         Assert-True (-not (Test-Path $ps1Path)) 'nm3u8dl.ps1 must not exist'
+        Assert-True (-not (Test-Path (Join-Path $repoRoot 'transfer.cmd'))) 'transfer.cmd must not exist'
+        Assert-True (-not (Test-Path (Join-Path $repoRoot 'transfer_720.cmd'))) 'transfer_720.cmd must not exist'
     }
 
     Run-Test 'Encoding: nm3u8dl.bat is UTF-8 without BOM and uses CRLF' {
@@ -336,6 +384,7 @@ try {
             Assert-True ($res.Stdout -match '-d, --dir, --save-dir') 'usage should mention -d flag'
             Assert-True ($res.Stdout -match '-r, --referer') 'usage should mention -r flag'
             Assert-True ($res.Stdout -match '-a, --all') 'usage should mention -a flag'
+            Assert-True ($res.Stdout -match '-t, --transfer') 'usage should mention -t/--transfer flag'
             Assert-True ($res.Stdout -match '-v, --version') 'usage should mention -v/--version flag'
             Assert-True (-not ($res.Stdout -match '<url>|<save-name>|位置參數|Videos|custom\.site')) 'usage must not contain removed positional or flag-value examples'
         }
@@ -647,6 +696,164 @@ try {
         Assert-True ($res.ExitCode -ne 0) 'exit code must be non-zero'
         Assert-True (-not $res.Invoked) 'mock must not be invoked'
         Assert-True ($res.Stdout -match 'ERROR') 'should print error message'
+    }
+
+    # --- Video transfer mode (-t / --transfer) tests ---
+    $mediaDir = Join-Path $tempDir 'My Videos'
+    New-Item -ItemType Directory -Path $mediaDir -Force | Out-Null
+    $tsFile = Join-Path $mediaDir 'sample clip.ts'
+    $mkvFile = Join-Path $mediaDir 'clip.MKV'
+    $mp4File = Join-Path $mediaDir 'movie.mp4'
+    $mp4UpperFile = Join-Path $mediaDir 'movie_upper.MP4'
+    [System.IO.File]::WriteAllText($tsFile, 'dummy')
+    [System.IO.File]::WriteAllText($mkvFile, 'dummy')
+    [System.IO.File]::WriteAllText($mp4File, 'dummy')
+    [System.IO.File]::WriteAllText($mp4UpperFile, 'dummy')
+
+    foreach ($flag in @('-t', '--transfer', '-T', '--TRANSFER')) {
+        Run-Test "Transfer: flag ($flag) downscales >720p non-MP4 input with scale=-2:720 and outputs .mp4" {
+            $res = Invoke-Bat -RawArgs $flag -StdinText "`"$tsFile`"`r`n" -EnvVars @{ MOCK_FFPROBE_HEIGHT = '1080' }
+            Assert-Equal $res.ExitCode 0 "exit code for $flag"
+            Assert-True (-not $res.Invoked) "N_m3u8DL-RE must not be invoked for $flag"
+            Assert-True $res.FfmpegInvoked "ffmpeg should be invoked for $flag"
+            Assert-True (-not ($res.Stdout -match '繼續|continue')) 'must not pause'
+            $expectedOut = Join-Path $mediaDir 'sample clip.mp4'
+            Assert-ArgsEqual $res.FfmpegArgs @(
+                '-hide_banner', '-stats',
+                '-i', $tsFile,
+                '-preset', 'veryfast',
+                '-vf', 'scale=-2:720',
+                '-crf', '28',
+                '-c:a', 'copy',
+                $expectedOut
+            ) "ffmpeg args for $flag (1080p .ts)"
+        }
+    }
+
+    Run-Test 'Transfer: height <= 720 (720 and 480) omits -vf and preserves original resolution' {
+        foreach ($h in @('720', '480')) {
+            $res = Invoke-Bat -RawArgs '-t' -StdinText "$mkvFile`r`n" -EnvVars @{ MOCK_FFPROBE_HEIGHT = $h }
+            Assert-Equal $res.ExitCode 0 "exit code for height $h"
+            Assert-True $res.FfmpegInvoked "ffmpeg should be invoked for height $h"
+            $expectedOut = Join-Path $mediaDir 'clip.mp4'
+            Assert-ArgsEqual $res.FfmpegArgs @(
+                '-hide_banner', '-stats',
+                '-i', $mkvFile,
+                '-preset', 'veryfast',
+                '-crf', '28',
+                '-c:a', 'copy',
+                $expectedOut
+            ) "ffmpeg args without -vf for height $h"
+        }
+    }
+
+    Run-Test 'Transfer: MP4 input >720p outputs _720p.mp4 without overwriting source' {
+        foreach ($src in @($mp4File, $mp4UpperFile)) {
+            $res = Invoke-Bat -RawArgs '--transfer' -StdinText "$src`r`n" -EnvVars @{ MOCK_FFPROBE_HEIGHT = '1080' }
+            Assert-Equal $res.ExitCode 0 "exit code for $src"
+            Assert-True $res.FfmpegInvoked "ffmpeg should be invoked for $src"
+            $stem = [System.IO.Path]::GetFileNameWithoutExtension($src)
+            $expectedOut = Join-Path $mediaDir ($stem + '_720p.mp4')
+            Assert-ArgsEqual $res.FfmpegArgs @(
+                '-hide_banner', '-stats',
+                '-i', $src,
+                '-preset', 'veryfast',
+                '-vf', 'scale=-2:720',
+                '-crf', '28',
+                '-c:a', 'copy',
+                $expectedOut
+            ) "ffmpeg args for 1080p MP4 ($src)"
+        }
+    }
+
+    Run-Test 'Transfer: MP4 input <=720p omits -vf and outputs _converted.mp4' {
+        $res = Invoke-Bat -RawArgs '-t' -StdinText "$mp4File`r`n" -EnvVars @{ MOCK_FFPROBE_HEIGHT = '720' }
+        Assert-Equal $res.ExitCode 0 'exit code'
+        Assert-True $res.FfmpegInvoked 'ffmpeg should be invoked'
+        $expectedOut = Join-Path $mediaDir 'movie_converted.mp4'
+        Assert-ArgsEqual $res.FfmpegArgs @(
+            '-hide_banner', '-stats',
+            '-i', $mp4File,
+            '-preset', 'veryfast',
+            '-crf', '28',
+            '-c:a', 'copy',
+            $expectedOut
+        ) 'ffmpeg args for 720p MP4'
+    }
+
+    Run-Test 'Transfer: falls back to ffmpeg min(720,ih) filter when ffprobe is missing' {
+        $system32 = Join-Path $env:SystemRoot 'System32'
+        $ffmpegNoProbeDir = Join-Path $tempDir 'ffmpeg_no_probe'
+        New-Item -ItemType Directory -Path $ffmpegNoProbeDir -Force | Out-Null
+        Copy-Item -Path $mockFfmpegExe -Destination (Join-Path $ffmpegNoProbeDir 'ffmpeg.exe') -Force
+
+        $res = Invoke-Bat -RawArgs '-t' -StdinText "$mp4File`r`n" -PathOverride "$ffmpegNoProbeDir;$system32"
+        Assert-Equal $res.ExitCode 0 'exit code'
+        Assert-True $res.FfmpegInvoked 'ffmpeg should be invoked'
+        $expectedOut = Join-Path $mediaDir 'movie_converted.mp4'
+        Assert-ArgsEqual $res.FfmpegArgs @(
+            '-hide_banner', '-stats',
+            '-i', $mp4File,
+            '-preset', 'veryfast',
+            '-vf', "scale=-2:'min(720,ih)'",
+            '-crf', '28',
+            '-c:a', 'copy',
+            $expectedOut
+        ) 'fallback ffmpeg args when ffprobe missing'
+    }
+
+    Run-Test 'Transfer: falls back to ffmpeg min(720,ih) filter when ffprobe returns empty or non-numeric height' {
+        foreach ($badHeight in @('__EMPTY__', 'N/A', '0')) {
+            $res = Invoke-Bat -RawArgs '-t' -StdinText "$tsFile`r`n" -EnvVars @{ MOCK_FFPROBE_HEIGHT = $badHeight }
+            Assert-Equal $res.ExitCode 0 "exit code for bad height $badHeight"
+            Assert-True $res.FfmpegInvoked "ffmpeg should be invoked for $badHeight"
+            $expectedOut = Join-Path $mediaDir 'sample clip.mp4'
+            Assert-ArgsEqual $res.FfmpegArgs @(
+                '-hide_banner', '-stats',
+                '-i', $tsFile,
+                '-preset', 'veryfast',
+                '-vf', "scale=-2:'min(720,ih)'",
+                '-crf', '28',
+                '-c:a', 'copy',
+                $expectedOut
+            ) "fallback args for ffprobe height $badHeight"
+        }
+    }
+
+    Run-Test 'Transfer: rejects empty input, missing file, and directory path without invoking ffmpeg' {
+        foreach ($badInput in @('', (Join-Path $mediaDir 'does_not_exist.ts'), $mediaDir)) {
+            $res = Invoke-Bat -RawArgs '-t' -StdinText "$badInput`r`n"
+            Assert-True ($res.ExitCode -ne 0) "exit code must be non-zero for [$badInput]"
+            Assert-True (-not $res.Invoked) 'N_m3u8DL-RE must not be invoked'
+            Assert-True (-not $res.FfmpegInvoked) "ffmpeg must not be invoked for [$badInput]"
+            Assert-True ($res.Stdout -match 'ERROR') "should print error for [$badInput]"
+            Assert-True (-not ($res.Stdout -match '繼續|continue')) 'must not pause'
+        }
+    }
+
+    Run-Test 'Transfer: missing ffmpeg reports clear error and exits non-zero' {
+        $system32 = Join-Path $env:SystemRoot 'System32'
+        $res = Invoke-Bat -RawArgs '-t' -StdinText "$tsFile`r`n" -PathOverride $system32
+        Assert-True ($res.ExitCode -ne 0) 'exit code must be non-zero'
+        Assert-True (-not $res.FfmpegInvoked) 'ffmpeg must not be invoked'
+        Assert-True ($res.Stdout -match 'ffmpeg') 'error should mention ffmpeg'
+    }
+
+    Run-Test 'Transfer: propagates non-zero exit code from ffmpeg' {
+        $res = Invoke-Bat -RawArgs '-t' -StdinText "$tsFile`r`n" -EnvVars @{ MOCK_FFPROBE_HEIGHT = '720'; MOCK_FFMPEG_EXIT_CODE = '17' }
+        Assert-Equal $res.ExitCode 17 'propagated ffmpeg exit code'
+        Assert-True $res.FfmpegInvoked 'ffmpeg should be invoked'
+    }
+
+    Run-Test 'Transfer: rejects combining -t/--transfer with download prompt flags (-d/-r/-a)' {
+        foreach ($combo in @('-t -d', '-d -t', '-r --transfer', '-a -t', '--transfer --save-dir')) {
+            $res = Invoke-Bat -RawArgs $combo
+            Assert-True ($res.ExitCode -ne 0) "exit code must be non-zero for [$combo]"
+            Assert-True (-not $res.Invoked) "N_m3u8DL-RE must not be invoked for [$combo]"
+            Assert-True (-not $res.FfmpegInvoked) "ffmpeg must not be invoked for [$combo]"
+            Assert-True ($res.Stdout -match 'ERROR') "should print error for [$combo]"
+            Assert-True (-not ($res.Stdout -match '繼續|continue')) 'must not pause'
+        }
     }
 } finally {
     if (Test-Path $tempDir) {

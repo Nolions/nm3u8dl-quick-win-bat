@@ -68,10 +68,11 @@ set "TEST="
 
 set "PROMPT_DIR=0"
 set "PROMPT_REFERER=0"
+set "TRANSFER_MODE=0"
 set "IDX=1"
 
 :parse_loop
-if !IDX! gtr !TOK_COUNT! goto :interactive_mode
+if !IDX! gtr !TOK_COUNT! goto :parse_done
 for %%k in (!IDX!) do set "TOK=!TOK_%%k!"
 
 if "!TOK!"=="/?" goto :show_help
@@ -90,6 +91,9 @@ if /i "!TOK!"=="--referer" goto :flag_referer
 
 if /i "!TOK!"=="-a" goto :flag_all
 if /i "!TOK!"=="--all" goto :flag_all
+
+if /i "!TOK!"=="-t" goto :flag_transfer
+if /i "!TOK!"=="--transfer" goto :flag_transfer
 
 if defined TOK (
     if "!TOK:~0,1!"=="-" (
@@ -120,6 +124,116 @@ set "PROMPT_DIR=1"
 set "PROMPT_REFERER=1"
 set /a IDX+=1
 goto :parse_loop
+
+:flag_transfer
+set "TRANSFER_MODE=1"
+set /a IDX+=1
+goto :parse_loop
+
+:parse_done
+if "!TRANSFER_MODE!"=="1" (
+    if "!PROMPT_DIR!"=="1" goto :err_transfer_conflict
+    if "!PROMPT_REFERER!"=="1" goto :err_transfer_conflict
+    goto :transfer_mode
+)
+goto :interactive_mode
+
+:err_transfer_conflict
+echo [ERROR] -t / --transfer 轉檔模式不可與 -d / -r / -a 下載提示選項同時使用。
+echo.
+set "EXIT_CODE=1"
+goto :show_usage_and_exit
+
+:transfer_mode
+set "INPUT_FILE="
+echo === ffmpeg 影片轉檔模式（互動模式） ===
+echo.
+set /p "INPUT_FILE=請輸入要轉檔的影片檔案路徑（必填）: "
+if defined INPUT_FILE set "INPUT_FILE=!INPUT_FILE:"=!"
+if not defined INPUT_FILE (
+    echo [ERROR] 影片檔案路徑為必填欄位，已取消執行。
+    set "EXIT_CODE=1"
+    goto :finish
+)
+
+if not exist "!INPUT_FILE!" (
+    echo [ERROR] 找不到檔案：!INPUT_FILE!
+    set "EXIT_CODE=1"
+    goto :finish
+)
+
+if exist "!INPUT_FILE!\NUL" (
+    echo [ERROR] 輸入路徑為資料夾而非檔案：!INPUT_FILE!
+    set "EXIT_CODE=1"
+    goto :finish
+)
+
+set "OUT_DIR="
+set "OUT_NAME="
+set "OUT_EXT="
+set "FILE_ATTR="
+for %%F in ("!INPUT_FILE!") do (
+    set "OUT_DIR=%%~dpF"
+    set "OUT_NAME=%%~nF"
+    set "OUT_EXT=%%~xF"
+    set "FILE_ATTR=%%~aF"
+)
+if defined FILE_ATTR (
+    if /i "!FILE_ATTR:~0,1!"=="d" (
+        echo [ERROR] 輸入路徑為資料夾而非檔案：!INPUT_FILE!
+        set "EXIT_CODE=1"
+        goto :finish
+    )
+)
+
+call :resolve_exe ffmpeg FFMPEG_EXE
+if not defined FFMPEG_EXE (
+    echo [ERROR] 找不到 ffmpeg 執行檔。請將 ffmpeg.exe 放在此腳本同目錄，或加入系統 PATH。
+    set "EXIT_CODE=1"
+    goto :finish
+)
+
+set "SCALE_MODE=fallback"
+set "VIDEO_HEIGHT="
+call :resolve_exe ffprobe FFPROBE_EXE
+if defined FFPROBE_EXE (
+    call :probe_video_height "!FFPROBE_EXE!" "!INPUT_FILE!" VIDEO_HEIGHT
+)
+if defined VIDEO_HEIGHT (
+    set "VIDEO_HEIGHT=!VIDEO_HEIGHT: =!"
+    set "VIDEO_HEIGHT=!VIDEO_HEIGHT:,=!"
+)
+if defined VIDEO_HEIGHT (
+    set "_NON_DIGIT="
+    for /f "delims=0123456789" %%X in ("!VIDEO_HEIGHT!") do set "_NON_DIGIT=1"
+    if not defined _NON_DIGIT (
+        if !VIDEO_HEIGHT! gtr 720 (
+            set "SCALE_MODE=720"
+        ) else if !VIDEO_HEIGHT! gtr 0 (
+            set "SCALE_MODE=none"
+        )
+    )
+    set "_NON_DIGIT="
+)
+
+if /i not "!OUT_EXT!"==".mp4" (
+    set "OUTPUT_FILE=!OUT_DIR!!OUT_NAME!.mp4"
+) else if "!SCALE_MODE!"=="720" (
+    set "OUTPUT_FILE=!OUT_DIR!!OUT_NAME!_720p.mp4"
+) else (
+    set "OUTPUT_FILE=!OUT_DIR!!OUT_NAME!_converted.mp4"
+)
+
+echo.
+if "!SCALE_MODE!"=="720" (
+    "!FFMPEG_EXE!" -hide_banner -stats -i "!INPUT_FILE!" -preset veryfast -vf "scale=-2:720" -crf 28 -c:a copy "!OUTPUT_FILE!"
+) else if "!SCALE_MODE!"=="none" (
+    "!FFMPEG_EXE!" -hide_banner -stats -i "!INPUT_FILE!" -preset veryfast -crf 28 -c:a copy "!OUTPUT_FILE!"
+) else (
+    "!FFMPEG_EXE!" -hide_banner -stats -i "!INPUT_FILE!" -preset veryfast -vf "scale=-2:'min(720,ih)'" -crf 28 -c:a copy "!OUTPUT_FILE!"
+)
+set "EXIT_CODE=!ERRORLEVEL!"
+goto :finish
 
 :interactive_mode
 set "URL="
@@ -187,14 +301,16 @@ goto :finish
 set "EXIT_CODE=0"
 :show_usage_and_exit
 echo 用法:
-echo   !SCRIPT_NAME! [選項]                 （互動輸入模式，預設僅詢問網址與檔名）
+echo   !SCRIPT_NAME! [選項]                 （互動下載模式，預設僅詢問網址與檔名）
+echo   !SCRIPT_NAME! -t ^| --transfer        （互動轉檔模式，以 ffmpeg 轉為 MP4，高度 ^> 720p 自動縮放至 720p）
 echo   !SCRIPT_NAME! -v ^| --version         （顯示 N_m3u8DL-RE 與 ffmpeg 版本）
 echo   !SCRIPT_NAME! /? ^| -h ^| --help       （顯示此說明）
 echo.
-echo 選項（純開關，決定要額外詢問哪些選填欄位，可自由組合）:
+echo 選項（純開關，決定要額外詢問哪些選填欄位或切換模式）:
 echo   -d, --dir, --save-dir   額外詢問儲存目錄（預設: !DEFAULT_SAVE_DIR!）
 echo   -r, --referer           額外詢問 Referer 網址（預設: !DEFAULT_REFERER!）
 echo   -a, --all               同時詢問儲存目錄與 Referer（等同 -d -r）
+echo   -t, --transfer          進入本機影片轉檔模式（不可與 -d / -r / -a 同時使用）
 echo   -v, --version           顯示 N_m3u8DL-RE 與 ffmpeg 版本並退出
 echo.
 echo 範例:
@@ -203,6 +319,7 @@ echo   !SCRIPT_NAME! -d
 echo   !SCRIPT_NAME! -r
 echo   !SCRIPT_NAME! -d -r
 echo   !SCRIPT_NAME! -a
+echo   !SCRIPT_NAME! -t
 echo   !SCRIPT_NAME! -v
 exit /b !EXIT_CODE!
 
@@ -240,6 +357,21 @@ exit /b 0
 :read_first_line
 set "%~3="
 for /f "delims=" %%L in ('call "%~1" %~2 2^>nul') do (
+    if not defined %~3 (
+        set "_LINE=%%L"
+        if defined _LINE (
+            set "_TRIM=!_LINE: =!"
+            if defined _TRIM set "%~3=!_LINE!"
+        )
+    )
+)
+set "_LINE="
+set "_TRIM="
+exit /b 0
+
+:probe_video_height
+set "%~3="
+for /f "delims=" %%L in ('call "%~1" -v error -select_streams v:0 -show_entries "stream=height" -of "csv=p=0" "%~2" 2^>nul') do (
     if not defined %~3 (
         set "_LINE=%%L"
         if defined _LINE (
